@@ -149,6 +149,27 @@ trust_checks() {
     case "$line" in "sbx-playwright: "*) ;; *) exit 1 ;; esac'
 }
 
+# What Claude gets: the server entry at the user scope, and the lines on how to use it.
+register_checks() {
+  local when=$1
+  check "$when: Claude has the playwright server with the command of the kit" '
+    want="/usr/local/bin/playwright-mcp --headless --isolated --browser chromium --sandbox --output-dir /home/agent/.cache/sbx-playwright" &&
+    have=$(jq -r ".mcpServers.playwright | [.command] + .args | join(\" \")" "$HOME/.claude.json") &&
+    [ "$have" = "$want" ]'
+  check "$when: the server entry names the browser folder" \
+    '[ "$(jq -r .mcpServers.playwright.env.PLAYWRIGHT_BROWSERS_PATH "$HOME/.claude.json")" = '"$browsers"' ]'
+  check "$when: claude finds the server" 'claude mcp get playwright'
+  check "$when: the register script finds its work done" \
+    "$lib/register.sh | grep -qx 'sbx-playwright: register: found the MCP server playwright in place'"
+  # sbx puts the lines of a kit into a file of its own and names that file in Claude's CLAUDE.md.
+  check "$when: the lines of the kit are in the kit file of Claude" \
+    'grep -q "use the playwright tools" "$HOME/.claude/kits-agent-context/sbx-kit-playwright.md"'
+  check "$when: the CLAUDE.md of Claude names the kit file once" \
+    '[ "$(grep -c "kits-agent-context/sbx-kit-playwright.md" "$HOME/.claude/CLAUDE.md")" -eq 1 ]'
+  check "$when: the guidance of sbx is still in the CLAUDE.md" \
+    'grep -q "sbx:guidance start" "$HOME/.claude/CLAUDE.md"'
+}
+
 ws_list() { (cd "$repo/tests/ws" && find . | sort); }
 
 if [ "$phase" = node ]; then
@@ -175,6 +196,7 @@ create
 
 check "the sandbox runs on the base image" test -f /usr/local/share/sbx-stack/VERSION
 install_checks "after the create"
+register_checks "after the create"
 browse_checks "after the create"
 trust_checks
 
@@ -183,6 +205,7 @@ for round in 1 2 3; do
   authority_once "stop and start $round"
 done
 install_checks "after the stops and starts"
+register_checks "after the stops and starts"
 browse_checks "after the stops and starts"
 
 # Known noise: the Claude kit's own apt refresh over plain HTTP, the hosts that this check asks for on purpose, and

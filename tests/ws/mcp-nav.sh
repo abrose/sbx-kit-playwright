@@ -1,14 +1,20 @@
 #!/usr/bin/env bash
 # Part of the check, runs in the VM as agent: a small MCP client for the Playwright server.
 #   mcp-nav.sh <url>...
-# Starts the server over stdio and sends one browser_navigate for each URL. Prints for each URL one line
+# Starts the server that Claude has registered, over stdio, and sends one browser_navigate for each URL. Prints for
+# each URL one line
 # "<url> | <what the server says about the page>", then "browser flags: <command line of the browser>" and
 # "server ended: yes|no".
 set -uo pipefail
 
-out=/home/agent/.cache/sbx-playwright
-server=(env PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright /usr/local/bin/playwright-mcp
-  --headless --isolated --browser chromium --sandbox --output-dir "$out")
+# The server command is the one that Claude has: the env, the command and the options of the user-scope entry.
+mapfile -t server < <(jq -r '.mcpServers.playwright |
+  ((.env // {}) | to_entries[] | "\(.key)=\(.value)"), .command, .args[]' "$HOME/.claude.json" 2>/dev/null)
+if [ "${#server[@]}" -eq 0 ]; then
+  echo "no MCP server playwright in ~/.claude.json"
+  exit 1
+fi
+server=(env "${server[@]}")
 
 coproc SERVER { "${server[@]}" 2>/dev/null; }
 to=${SERVER[1]}

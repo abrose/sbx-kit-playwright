@@ -1,7 +1,7 @@
 # syntax=docker/sandbox-kit:3
 schemaVersion: "3"
 displayName: Playwright
-description: A headless Chromium for the sandbox agent through the Playwright MCP server, inside the VM
+description: A headless Chromium inside the sandbox for the test of a website, through the playwright MCP tools
 kind: mixin
 version: "0.1.0"
 
@@ -18,11 +18,30 @@ capabilities:
         - command: /usr/local/lib/sbx-playwright/install.sh '${{ kit.args.mcpVersion }}'
           user: "0"
           description: The Playwright MCP server, the Chromium that it wants, and certutil
+        - command: /usr/local/lib/sbx-playwright/register.sh
+          user: agent
+          description: Claude gets the MCP server playwright (install time, before the first session)
       startup:
+        - command: /usr/local/lib/sbx-playwright/register.sh
+          user: agent
+          description: Claude gets the MCP server playwright (again at each boot, if the entry is gone)
         - command: /usr/local/lib/sbx-playwright/trust.sh
           user: agent
           env: [PROXY_CA_CERT_B64]
           description: Chromium trusts the certificate authority of the sbx proxy
+
+  - type: com.docker.sandbox/agent-context@2
+    config:
+      # sbx writes these lines to ~/.claude/kits-agent-context/sbx-kit-playwright.md. Claude's CLAUDE.md gets one
+      # line with the description from the top of this file, so the description says when the kit is of use.
+      content: |
+        - To test a change of a website, use the playwright tools (`browser_navigate`, `browser_snapshot`,
+          `browser_console_messages`, `browser_network_requests`, `browser_take_screenshot`).
+        - The browser is a headless Chromium inside this sandbox. It starts at the first tool call.
+        - The dev server of the project is on `localhost` of this sandbox. Start it before you open a page.
+        - An outside host loads only if the network rules of the sandbox allow it. A host with no rule shows
+          "403 Forbidden" from the proxy: report it, do not work around it.
+        - To show a page to the owner, save a screenshot into the workspace with an explicit file name.
 
   - type: com.docker.sandbox/network-policy@2
     config:
