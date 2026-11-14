@@ -2,6 +2,7 @@
 # The check of sbx-kit-playwright: creates the sandbox check-playwright, asserts, removes it.
 #   bash tests/check.sh          the kit with the pinned MCP server
 #   bash tests/check.sh node     the kit beside sbx-kit-node (needs ../sbx-kit-node)
+#   bash tests/check.sh latest   the kit with mcpVersion=latest (needs npm on the Mac)
 # The single-quoted check commands expand in the sandbox's shell, not here.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -55,8 +56,9 @@ mac() {
   fi
 }
 
+# create [<kit arg as name=value>]
 create() {
-  if ! sbx env create --force --no-input --name "$name" "$env_file" >"$log" 2>&1; then
+  if ! sbx env create --force --no-input --name "$name" ${1:+--kit-arg "$1"} "$env_file" >"$log" 2>&1; then
     tail -30 "$log"
     echo "FAIL create $name"
     exit 1
@@ -182,6 +184,25 @@ if [ "$phase" = node ]; then
   pass "sbx takes both kits: registry.npmjs.org at runtime in one, at install in the other"
   check "pnpm of sbx-kit-node answers" 'pnpm --version'
   check "the MCP server answers" "playwright-mcp --version | grep -qF $version"
+  finish
+  exit
+fi
+
+# mcpVersion: latest. The newest server can break the kit: this phase tells the owner so; the default stays pinned.
+if [ "$phase" = latest ]; then
+  newest=$(npm view @playwright/mcp version)
+  echo "the newest @playwright/mcp is $newest"
+  create sbx-kit-playwright.mcpVersion=latest
+  check "the install hook asked the registry for the newest version" \
+    "sudo -n grep -rqF 'sbx-playwright: the newest MCP server is $newest' /var/log/sbx-kits/"
+  check "the marker names the newest version" '[ "$(cat '"$browsers"'/.sbx-mcp-version)" = '"$newest"' ]'
+  check "the MCP server is the newest version" "playwright-mcp --version | grep -qF $newest"
+  check "claude finds the server" 'claude mcp get playwright'
+  check "the browse run ends" 'bash browse.sh'
+  check "the local page loads" "grep -q '^http://localhost:8099/ | .*local page' $r/nav.txt"
+  check "the allowed host loads in the browser" "grep -q '^https://example.com/ | .*Example Domain' $r/nav.txt"
+  check "the sandbox of Chromium is on" "! grep '^browser flags:' $r/nav.txt | grep -q -e '--no-sandbox'"
+  check "no browser process is left" "! test -s $r/left.txt"
   finish
   exit
 fi

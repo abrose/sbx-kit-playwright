@@ -200,3 +200,16 @@ A live view of the VM's browser, when the owner wants it. What a later design mu
 
 About 1.1 GB on the sandbox disk and about one minute more per create. A sandbox made from a saved template keeps
 the disk, so the install hooks find their work done.
+
+## What the build found (2026-11-14)
+
+- All five gates passed. Gate 1: a startup hook with `env: [PROXY_CA_CERT_B64]` gets the authority; no fallback is
+  built. Gate 2: the entry of the install hook stays. Gate 3: the install works from a hook with no env list.
+  Gate 4: sbx takes this kit and `sbx-kit-node` in one sandbox. Gate 5: `agent-context@2` with a body only works;
+  sbx writes the body to `~/.claude/kits-agent-context/sbx-kit-playwright.md` and names that file in a managed
+  section of `~/.claude/CLAUDE.md`.
+- The server goes in with `npm install --global --prefix /usr/local`, so the binary is
+  `/usr/local/bin/playwright-mcp`. A root install into the npm prefix of `agent` leaves folders of root there.
+- The install leaves out the headless shell (`--no-shell`): the server starts the full `chrome` binary. The
+  installer has no option to leave out FFmpeg, so its first download source shows as one blocked host at create.
+- Chromium itself sometimes asks `connectivitycheck.gstatic.com` on port 80. The proxy refuses it; nothing breaks.
