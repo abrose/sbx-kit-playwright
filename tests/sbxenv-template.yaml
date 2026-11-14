@@ -1,0 +1,11 @@
+schemaVersion: "1"
+agent: sbx-kit-claude
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+  - ..
+  - ./allow                                # one outside host for the browser assertions
+sandboxOptions:
+  template: sbx-kit-playwright-check:template   # saved by the template phase of check.sh, removed at its end
+  pullPolicy: never
+  skills: "off"
+workspace: ./ws

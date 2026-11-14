@@ -17,6 +17,9 @@ export DEBIAN_FRONTEND=noninteractive
 
 say() { echo "sbx-playwright: $*"; }
 
+# Root reads no config from a folder that the agent can write: npm takes a .npmrc from the working folder.
+cd /
+
 if [ "$wanted" = latest ]; then
   wanted=$(npm view @playwright/mcp version)
   say "the newest MCP server is $wanted"

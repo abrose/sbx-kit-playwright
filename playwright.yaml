@@ -22,6 +22,9 @@ capabilities:
           user: agent
           description: Claude gets the MCP server playwright (install time, before the first session)
       startup:
+        - command: /usr/local/lib/sbx-playwright/clean.sh
+          user: agent
+          description: The profile folder of a browser that was killed goes away
         - command: /usr/local/lib/sbx-playwright/register.sh
           user: agent
           description: Claude gets the MCP server playwright (again at each boot, if the entry is gone)

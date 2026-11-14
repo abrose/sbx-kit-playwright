@@ -92,8 +92,8 @@ Probe 2 ran the design of this document. Its scripts are `install2.sh` and `mcp2
 **1. The server and its browser.** Claude starts the pinned MCP server as a stdio process:
 `playwright-mcp --headless --isolated --browser chromium --sandbox --output-dir /home/agent/.cache/sbx-playwright`,
 with `PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright` in its env. The server starts a headless Chromium at the first
-tool call and ends it when the server ends. `--isolated` keeps the profile in memory: no cookie stays on the disk
-or goes into a saved template. `--sandbox` keeps Chromium's own sandbox on. Each client (Claude, a subagent) gets
+tool call and ends it when the server ends. `--isolated` gives each browser a new temporary profile folder in `/tmp`, on the VM disk, and the server removes
+it when the browser ends (corrected after the review: the folder is not in memory; see the last section). `--sandbox` keeps Chromium's own sandbox on. Each client (Claude, a subagent) gets
 a server and a browser of its own. There is no wrapper, no daemon, no debug port and no listening port.
 
 **2. The install (install hooks, root, "check, then install").** The server goes in with
@@ -212,4 +212,16 @@ the disk, so the install hooks find their work done.
   `/usr/local/bin/playwright-mcp`. A root install into the npm prefix of `agent` leaves folders of root there.
 - The install leaves out the headless shell (`--no-shell`): the server starts the full `chrome` binary. The
   installer has no option to leave out FFmpeg, so its first download source shows as one blocked host at create.
-- Chromium itself sometimes asks `connectivitycheck.gstatic.com` on port 80. The proxy refuses it; nothing breaks.
+- After a page with a certificate error, Chromium asks `connectivitycheck.gstatic.com` on port 80 (its captive
+  portal test). The proxy refuses it; nothing breaks.
+
+## What the review found (2026-11-14)
+
+- The profile of `--isolated` is not in memory. Each browser gets a folder `/tmp/playwright_chromiumdev_profile-*`
+  on the VM disk. The server removes it when the browser ends. A killed browser (a stop of the sandbox with an open
+  page) leaves it. The kit got a third startup hook, `clean.sh`, which removes each such folder that no running
+  browser uses. A template saved in that state holds the folder until the first boot of a sandbox made from it.
+- The register script took an empty comparison for "in place" in an image with no `jq`. It now writes the entry new.
+- The install script changes to `/` first: npm reads a `.npmrc` from the working folder.
+- The check got real assertions for the certificate check, the ports while the browser runs, the output folder,
+  the profile folder, the server connection and the policy log, and a `template` phase for the update path.

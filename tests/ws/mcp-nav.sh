@@ -1,11 +1,19 @@
 #!/usr/bin/env bash
 # Part of the check, runs in the VM as agent: a small MCP client for the Playwright server.
-#   mcp-nav.sh <url>...
+#   mcp-nav.sh [--shot] <url>...
 # Starts the server that Claude has registered, over stdio, and sends one browser_navigate for each URL. Prints for
 # each URL one line
 # "<url> | <what the server says about the page>", then "browser flags: <command line of the browser>" and
 # "server ended: yes|no".
+#   --shot            also takes one screenshot with no file name, and prints "screenshot | <what the server says>"
+#   MCP_NAV_DURING    a command line for bash: runs one time while the browser is up, after the first page
 set -uo pipefail
+
+shot=no
+if [ "${1:-}" = --shot ]; then
+  shot=yes
+  shift
+fi
 
 # The server command is the one that Claude has: the env, the command and the options of the user-scope entry.
 mapfile -t server < <(jq -r '.mcpServers.playwright |
@@ -58,9 +66,26 @@ for url in "$@"; do
   if [ -z "$flags" ]; then
     flags=$(pgrep -a -P "$pid" -f /opt/ms-playwright | head -1 | cut -d' ' -f2-)
     [ -n "$flags" ] || flags=$(pgrep -a -f '^/opt/ms-playwright' | head -1 | cut -d' ' -f2-)
+    if [ -n "${MCP_NAV_DURING:-}" ]; then
+      bash -c "$MCP_NAV_DURING" >/dev/null 2>&1
+      MCP_NAV_DURING=
+    fi
   fi
 done
 echo "browser flags: $flags"
+
+if [ "$shot" = yes ]; then
+  id=$((id + 1))
+  request "$(jq -cn --argjson id "$id" \
+    '{jsonrpc: "2.0", id: $id, method: "tools/call", params: {name: "browser_take_screenshot", arguments: {}}}')"
+  if text=$(answer "$id"); then
+    summary=$(jq -r '[.result.content[]? | select(.type == "text") | .text] | join(" ") // .error.message // "no text"' \
+      <<<"$text" | tr '\n' ' ' | cut -c1-300)
+  else
+    summary="no answer in 90 s"
+  fi
+  echo "screenshot | $summary"
+fi
 
 # The server ends when its input closes, and takes its browser with it.
 exec {to}>&-

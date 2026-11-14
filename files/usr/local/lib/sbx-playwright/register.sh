@@ -4,7 +4,7 @@
 # the entry is made at install time and checked again at each boot. Never fails the boot: each result is one line.
 #
 # The server starts its own headless Chromium at the first tool call and ends it when the server ends:
-#   --isolated   the profile stays in memory, no cookie reaches the disk or a saved template
+#   --isolated   each browser gets a new temporary profile folder in /tmp; the server removes it when the browser ends
 #   --sandbox    the sandbox of Chromium stays on
 #   --output-dir snapshots go to the VM disk, not into the workspace
 set -uo pipefail
@@ -35,7 +35,8 @@ register() {
   want=$(printf '%s\n' "${options[@]}" | jq -cRnS --arg bin "$bin" --arg browsers "$browsers" \
     '{command: $bin, args: [inputs], env: {PLAYWRIGHT_BROWSERS_PATH: $browsers}}')
   have=$(jq -cS --arg name "$name" '.mcpServers[$name] | {command, args, env}' "$config" 2>/dev/null)
-  if [ "$have" = "$want" ]; then
+  # With no jq in the image both values are empty: the entry is then written new, never taken for right.
+  if [ -n "$want" ] && [ "$have" = "$want" ]; then
     say "found the MCP server $name in place"
     return
   fi

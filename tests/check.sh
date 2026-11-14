@@ -3,6 +3,7 @@
 #   bash tests/check.sh          the kit with the pinned MCP server
 #   bash tests/check.sh node     the kit beside sbx-kit-node (needs ../sbx-kit-node)
 #   bash tests/check.sh latest   the kit with mcpVersion=latest (needs npm on the Mac)
+#   bash tests/check.sh template the kit on a sandbox from a saved template that holds an older install
 # The single-quoted check commands expand in the sandbox's shell, not here.
 # shellcheck disable=SC2016
 set -euo pipefail
@@ -16,6 +17,9 @@ lib=/usr/local/lib/sbx-playwright
 browsers=/opt/ms-playwright
 log=$(mktemp)
 fails=0
+template=sbx-kit-playwright-check:template
+# The policy log of sbx is kept for the sandbox name, over each remove and create: only entries from now on count.
+started=$(date +%FT%T)
 
 remove_sandbox() {
   sbx env rm --force --no-input --name "$name" "$env_file" >/dev/null 2>&1 || true
@@ -23,6 +27,9 @@ remove_sandbox() {
 
 cleanup() {
   remove_sandbox
+  if [ "$phase" = template ]; then
+    sbx template rm --force "$template" >/dev/null 2>&1 || true
+  fi
   rm -f "$log"
 }
 trap cleanup EXIT
@@ -72,10 +79,11 @@ finish() {
     cp "$log" "$repo/scratchpad/check.log"
   fi
   remove_sandbox
-  if sbx ls 2>/dev/null | grep -q "^$name "; then
-    fail "no check sandbox is left"
-  else
+  local list
+  if list=$(sbx ls 2>&1) && ! grep -q "^$name " <<<"$list"; then
     pass "no check sandbox is left"
+  else
+    fail "no check sandbox is left"
   fi
   [ "$fails" -eq 0 ]
 }
@@ -83,10 +91,11 @@ finish() {
 valid_arg() { sbx kit validate "$repo" --kit-arg "mcpVersion=$1"; }
 invalid_arg() { ! valid_arg "$1"; }
 
-# closed <url>: the sbx proxy refuses the request
+# closed <url>: the sbx proxy refuses the request. The text tells the proxy from an origin that answers 403 itself.
 closed() {
   check "closed for the running agent: $1" \
-    '[ "$(curl -sS -o /dev/null -m 15 -w "%{http_code}" '"$1"')" = 403 ]'
+    '[ "$(curl -sS -o /tmp/closed.txt -m 15 -w "%{http_code}" '"$1"')" = 403 ] &&
+     grep -q "Approval required for" /tmp/closed.txt'
 }
 
 install_checks() {
@@ -120,12 +129,19 @@ browse_checks() {
   closed https://www.wikipedia.org/
   check "$when: the browser is the Chromium of the kit" "grep -q '^browser flags: /opt/ms-playwright/' $r/nav.txt"
   check "$when: the sandbox of Chromium is on" "! grep '^browser flags:' $r/nav.txt | grep -q -e '--no-sandbox'"
-  check "$when: the certificate check is on" "! grep '^browser flags:' $r/nav.txt | grep -q ignore-certificate-errors"
+  check "$when: the browser refuses a page with a certificate that no authority signed" \
+    "grep -q '^https://localhost:8443/ | .*ERR_CERT' $r/cert.txt"
   check "$when: the server ends when its input closes" "grep -qx 'server ended: yes' $r/nav.txt"
   check "$when: two servers at the same time both load the page" \
     "grep -q 'local page' $r/two-a.txt && grep -q 'local page' $r/two-b.txt"
   check "$when: no browser process is left" "! test -s $r/left.txt"
-  check "$when: no new listening port" "cmp $r/listen-before.txt $r/listen-after.txt"
+  check "$when: no new listening port while the browser runs" \
+    "test -s $r/listen-during.txt && cmp $r/listen-before.txt $r/listen-during.txt"
+  check "$when: no new listening port after the run" "cmp $r/listen-before.txt $r/listen-after.txt"
+  check "$when: a screenshot with no name goes to the output folder of the kit" "grep -q '\\.png\$' $r/shots.txt"
+  check "$when: the profile folder of the browser is gone when the server ends" "grep -qx gone $r/profile.txt"
+  check "$when: the clean script leaves the profile folder of a running browser" \
+    "grep -qx kept $r/profile-live.txt && grep -q '^sbx-playwright: clean: stale profile folders' $r/clean-live.txt"
   authority_once "$when"
 }
 
@@ -154,13 +170,24 @@ trust_checks() {
 # What Claude gets: the server entry at the user scope, and the lines on how to use it.
 register_checks() {
   local when=$1
+  local added="sbx-playwright: register: added the MCP server playwright"
+  check "$when: the register script puts a removed entry back" \
+    "claude mcp remove --scope user playwright >/dev/null && $lib/register.sh | grep -qx '$added'"
+  check "$when: the register script replaces a changed entry" \
+    "claude mcp remove --scope user playwright >/dev/null &&
+     claude mcp add --scope user playwright -- /bin/false >/dev/null &&
+     $lib/register.sh | grep -qx '$added'"
+  check "$when: with no jq the register script writes the entry new" '
+    mkdir -p /tmp/nojq && printf "#!/bin/sh\nexit 127\n" >/tmp/nojq/jq && chmod +x /tmp/nojq/jq &&
+    claude mcp remove --scope user playwright >/dev/null &&
+    PATH=/tmp/nojq:$PATH '"$lib"'/register.sh | grep -qx "'"$added"'"'
   check "$when: Claude has the playwright server with the command of the kit" '
     want="/usr/local/bin/playwright-mcp --headless --isolated --browser chromium --sandbox --output-dir /home/agent/.cache/sbx-playwright" &&
     have=$(jq -r ".mcpServers.playwright | [.command] + .args | join(\" \")" "$HOME/.claude.json") &&
     [ "$have" = "$want" ]'
   check "$when: the server entry names the browser folder" \
     '[ "$(jq -r .mcpServers.playwright.env.PLAYWRIGHT_BROWSERS_PATH "$HOME/.claude.json")" = '"$browsers"' ]'
-  check "$when: claude finds the server" 'claude mcp get playwright'
+  check "$when: claude connects to the server" 'claude mcp get playwright | grep -q "Status: .*Connected"'
   check "$when: the register script finds its work done" \
     "$lib/register.sh | grep -qx 'sbx-playwright: register: found the MCP server playwright in place'"
   # sbx puts the lines of a kit into a file of its own and names that file in Claude's CLAUDE.md.
@@ -172,7 +199,8 @@ register_checks() {
     'grep -q "sbx:guidance start" "$HOME/.claude/CLAUDE.md"'
 }
 
-ws_list() { (cd "$repo/tests/ws" && find . | sort); }
+# Each path of the test workspace, and the checksum of each file.
+ws_list() { (cd "$repo/tests/ws" && find . | sort && find . -type f | sort | xargs shasum); }
 
 if [ "$phase" = node ]; then
   if [ ! -d "$repo/../sbx-kit-node" ]; then
@@ -197,12 +225,34 @@ if [ "$phase" = latest ]; then
     "sudo -n grep -rqF 'sbx-playwright: the newest MCP server is $newest' /var/log/sbx-kits/"
   check "the marker names the newest version" '[ "$(cat '"$browsers"'/.sbx-mcp-version)" = '"$newest"' ]'
   check "the MCP server is the newest version" "playwright-mcp --version | grep -qF $newest"
-  check "claude finds the server" 'claude mcp get playwright'
-  check "the browse run ends" 'bash browse.sh'
-  check "the local page loads" "grep -q '^http://localhost:8099/ | .*local page' $r/nav.txt"
-  check "the allowed host loads in the browser" "grep -q '^https://example.com/ | .*Example Domain' $r/nav.txt"
-  check "the sandbox of Chromium is on" "! grep '^browser flags:' $r/nav.txt | grep -q -e '--no-sandbox'"
-  check "no browser process is left" "! test -s $r/left.txt"
+  register_checks "latest"
+  browse_checks "latest"
+  finish
+  exit
+fi
+
+# A sandbox from a saved template keeps the disk and runs the install hook again. The template here holds the marker
+# and one browser folder of an older install: the hook must install the pinned server and remove the old folder.
+if [ "$phase" = template ]; then
+  create
+  check "an older install is on the disk (planted)" \
+    "sudo -n sh -c 'echo 0.0.1 >$browsers/.sbx-mcp-version && mkdir $browsers/chromium-0001'"
+  mac "the sandbox stops" sbx stop "$name"
+  mac "sbx saves the sandbox as a template" sbx template save "$name" "$template"
+  remove_sandbox
+  env_file=$repo/tests/sbxenv-template.yaml
+  create
+  check "the browser folder of the older install is gone" "! test -e $browsers/chromium-0001"
+  install_checks "from the template"
+  register_checks "from the template"
+  browse_checks "from the template"
+  remove_sandbox
+  sbx template rm --force "$template" >>"$log" 2>&1 || true
+  if list=$(sbx template ls 2>&1) && ! grep -q "sbx-kit-playwright-check " <<<"$list"; then
+    pass "no check template is left"
+  else
+    fail "no check template is left"
+  fi
   finish
   exit
 fi
@@ -221,25 +271,47 @@ register_checks "after the create"
 browse_checks "after the create"
 trust_checks
 
+# A stop of the sandbox kills a browser with an open page. Its profile folder stays in /tmp, on the VM disk. The
+# startup hook removes the folder at the next boot.
+check "a killed browser leaves its profile folder" \
+  'bash kill.sh >/tmp/sbx-playwright-stale.txt && test -d "$(cat /tmp/sbx-playwright-stale.txt)"'
 for round in 1 2 3; do
   sbx stop "$name" >>"$log" 2>&1
   authority_once "stop and start $round"
 done
+check "the startup hook removed the profile folder of the killed browser" \
+  'stale=$(cat /tmp/sbx-playwright-stale.txt) && [ -n "$stale" ] && [ ! -e "$stale" ]'
+check "the startup log has the line of the clean script" \
+  "sudo -n grep -q 'sbx-playwright: clean: stale profile folders' /var/log/sbx-kit-startup.log"
 install_checks "after the stops and starts"
 register_checks "after the stops and starts"
 browse_checks "after the stops and starts"
 
-# Known noise: the Claude kit's own apt refresh over plain HTTP, the hosts that this check asks for on purpose, and
-# the first source of the FFmpeg download (the installer then takes the Playwright CDN). Chromium itself sometimes asks
-# connectivitycheck.gstatic.com on port 80 (its captive portal test); the proxy refuses that request.
+# The policy log, entries of this run only. The hosts that this check asks for on purpose must be there: that proves
+# that the log is not empty and that the proxy, not the origin, refused them. Known noise beside them: the Claude kit's
+# own apt refresh over plain HTTP, and the first source of the FFmpeg download (the installer then takes the
+# Playwright CDN). After a certificate error Chromium tests for a captive portal: it asks
+# connectivitycheck.gstatic.com on port 80. This check loads a page with a bad certificate on purpose.
 mkdir -p "$repo/scratchpad"
-sbx policy log "$name" --json --limit 0 >"$repo/scratchpad/policy.json"
-jq -r '[.blocked[]?.host] | unique | .[]' "$repo/scratchpad/policy.json" >"$repo/scratchpad/blocked.txt"
-blocked=$(grep -vxF -e connectivitycheck.gstatic.com:80 \
-  -e deb.debian.org:80 -e dhi.io:80 \
-  -e registry.npmjs.org:443 -e cdn.playwright.dev:443 -e storage.googleapis.com:443 \
-  -e playwright.download.prss.microsoft.com:443 -e www.wikipedia.org:443 \
-  "$repo/scratchpad/blocked.txt" | tr '\n' ' ' || true)
+asked=(registry.npmjs.org:443 cdn.playwright.dev:443 storage.googleapis.com:443 www.wikipedia.org:443)
+known=(deb.debian.org:80 dhi.io:80 playwright.download.prss.microsoft.com:443 connectivitycheck.gstatic.com:80
+  "${asked[@]}")
+if sbx policy log "$name" --json --limit 0 >"$repo/scratchpad/policy.json" 2>>"$log" &&
+  jq -r --arg started "$started" '[.blocked[] | select(.last_seen >= $started) | .host] | unique | .[]' \
+    "$repo/scratchpad/policy.json" >"$repo/scratchpad/blocked.txt"; then
+  pass "the policy log of this run reads"
+else
+  fail "the policy log of this run reads"
+  : >"$repo/scratchpad/blocked.txt"
+fi
+for host in "${asked[@]}"; do
+  if grep -qxF "$host" "$repo/scratchpad/blocked.txt"; then
+    pass "the proxy refused $host in this run"
+  else
+    fail "the proxy refused $host in this run"
+  fi
+done
+blocked=$(grep -vxF -f <(printf '%s\n' "${known[@]}") "$repo/scratchpad/blocked.txt" | tr '\n' ' ' || true)
 if [ -z "$blocked" ]; then
   pass "the network policy blocks nothing the kit needs"
 else
