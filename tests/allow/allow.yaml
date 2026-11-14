@@ -1,0 +1,15 @@
+# syntax=docker/sandbox-kit:3
+# A test kit, not a product: the one outside host that the check's browser may load.
+schemaVersion: "3"
+displayName: Check allow list
+description: One allowed outside host for the check of sbx-kit-playwright
+kind: mixin
+version: "0.0.1"
+
+capabilities:
+  - type: com.docker.sandbox/network-policy@2
+    config:
+      runtime:
+        allow:
+          - hosts: [example.com]
+            methods: [GET, HEAD]

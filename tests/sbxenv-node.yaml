@@ -1,0 +1,12 @@
+# The kit beside sbx-kit-node: both kits name registry.npmjs.org, in different phases.
+schemaVersion: "1"
+agent: sbx-kit-claude
+kits:
+  - docker.io/docker/sbx-kit-claude:latest
+  - ../../sbx-kit-node
+  - ..
+sandboxOptions:
+  template: sbx-stack-base:0.2.0
+  pullPolicy: never
+  skills: "off"
+workspace: ./ws
