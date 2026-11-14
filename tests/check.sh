@@ -103,6 +103,54 @@ install_checks() {
   closed https://storage.googleapis.com/chrome-for-testing-public/
 }
 
+# The browser through the real server. browse.sh leaves its results in $r of the VM.
+r=/tmp/sbx-playwright-check
+browse_checks() {
+  local when=$1
+  check "$when: the browse run ends" 'bash browse.sh'
+  check "$when: the local page loads" "grep -q '^http://localhost:8099/ | .*local page' $r/nav.txt"
+  check "$when: the allowed host loads in the browser" "grep -q '^https://example.com/ | .*Example Domain' $r/nav.txt"
+  check "$when: curl agrees, the allowed host is open" \
+    '[ "$(curl -sS -o /dev/null -m 15 -w "%{http_code}" https://example.com/)" = 200 ]'
+  check "$when: a host with no rule shows the 403 of the proxy in the browser" \
+    "grep '^https://www.wikipedia.org/ | ' $r/nav.txt | grep -q 'HTTP status: 403'"
+  check "$when: no page shows a certificate error" "! grep -q ERR_CERT $r/nav.txt"
+  closed https://www.wikipedia.org/
+  check "$when: the browser is the Chromium of the kit" "grep -q '^browser flags: /opt/ms-playwright/' $r/nav.txt"
+  check "$when: the sandbox of Chromium is on" "! grep '^browser flags:' $r/nav.txt | grep -q -e '--no-sandbox'"
+  check "$when: the certificate check is on" "! grep '^browser flags:' $r/nav.txt | grep -q ignore-certificate-errors"
+  check "$when: the server ends when its input closes" "grep -qx 'server ended: yes' $r/nav.txt"
+  check "$when: two servers at the same time both load the page" \
+    "grep -q 'local page' $r/two-a.txt && grep -q 'local page' $r/two-b.txt"
+  check "$when: no browser process is left" "! test -s $r/left.txt"
+  check "$when: no new listening port" "cmp $r/listen-before.txt $r/listen-after.txt"
+  authority_once "$when"
+}
+
+authority_once() {
+  check "$1: the proxy authority stands once in the NSS database" \
+    '[ "$(certutil -L -d sql:$HOME/.pki/nssdb | grep -c "^sbx-proxy ")" -eq 1 ]'
+}
+
+trust_checks() {
+  check "the startup hook got the proxy authority" "sudo -n grep -q 'sbx-playwright: trust: .* the proxy authority' /var/log/sbx-kit-startup.log"
+  check "the trust script replaces a wrong authority (a template can hold an older one)" '
+    db=sql:$HOME/.pki/nssdb
+    openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/fake.key -out /tmp/fake.pem -subj /CN=fake -days 1 2>/dev/null &&
+    certutil -d $db -D -n sbx-proxy &&
+    certutil -d $db -A -t C,, -n sbx-proxy -i /tmp/fake.pem &&
+    '"$lib"'/trust.sh &&
+    [ "$(certutil -d $db -L | grep -c "^sbx-proxy ")" -eq 1 ] &&
+    want=$(printf %s "$PROXY_CA_CERT_B64" | base64 -d | openssl x509 -noout -fingerprint -sha256) &&
+    have=$(certutil -d $db -L -n sbx-proxy -a | openssl x509 -noout -fingerprint -sha256) &&
+    [ "$want" = "$have" ]'
+  check "a broken authority does not fail the boot, and leaves one log line" '
+    line=$(PROXY_CA_CERT_B64=garbage '"$lib"'/trust.sh) &&
+    case "$line" in "sbx-playwright: "*) ;; *) exit 1 ;; esac'
+}
+
+ws_list() { (cd "$repo/tests/ws" && find . | sort); }
+
 if [ "$phase" = node ]; then
   if [ ! -d "$repo/../sbx-kit-node" ]; then
     echo "SKIP the kit beside sbx-kit-node: no folder ../sbx-kit-node"
@@ -122,27 +170,42 @@ mac "the arg takes latest" valid_arg latest
 mac "the arg refuses a shell character" invalid_arg '1.0.0;id'
 mac "the arg refuses a quote" invalid_arg "1.0.0'"
 
+ws_before=$(ws_list)
 create
 
 check "the sandbox runs on the base image" test -f /usr/local/share/sbx-stack/VERSION
 install_checks "after the create"
+browse_checks "after the create"
+trust_checks
 
-sbx stop "$name" >>"$log" 2>&1
-install_checks "after a stop and a start"
+for round in 1 2 3; do
+  sbx stop "$name" >>"$log" 2>&1
+  authority_once "stop and start $round"
+done
+install_checks "after the stops and starts"
+browse_checks "after the stops and starts"
 
 # Known noise: the Claude kit's own apt refresh over plain HTTP, the hosts that this check asks for on purpose, and
-# the first source of the FFmpeg download (the installer then takes the Playwright CDN).
+# the first source of the FFmpeg download (the installer then takes the Playwright CDN). Chromium itself sometimes asks
+# connectivitycheck.gstatic.com on port 80 (its captive portal test); the proxy refuses that request.
 mkdir -p "$repo/scratchpad"
-sbx policy log "$name" --json --limit 0 | jq -r '[.blocked[]?.host] | unique | .[]' >"$repo/scratchpad/blocked.txt"
-blocked=$(grep -vxF \
+sbx policy log "$name" --json --limit 0 >"$repo/scratchpad/policy.json"
+jq -r '[.blocked[]?.host] | unique | .[]' "$repo/scratchpad/policy.json" >"$repo/scratchpad/blocked.txt"
+blocked=$(grep -vxF -e connectivitycheck.gstatic.com:80 \
   -e deb.debian.org:80 -e dhi.io:80 \
   -e registry.npmjs.org:443 -e cdn.playwright.dev:443 -e storage.googleapis.com:443 \
-  -e playwright.download.prss.microsoft.com:443 \
+  -e playwright.download.prss.microsoft.com:443 -e www.wikipedia.org:443 \
   "$repo/scratchpad/blocked.txt" | tr '\n' ' ' || true)
 if [ -z "$blocked" ]; then
   pass "the network policy blocks nothing the kit needs"
 else
   fail "the network policy blocks: $blocked"
+fi
+
+if [ "$(ws_list)" = "$ws_before" ]; then
+  pass "the kit and the server write no file into the workspace"
+else
+  fail "the kit and the server write no file into the workspace"
 fi
 
 finish

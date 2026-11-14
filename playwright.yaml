@@ -18,6 +18,11 @@ capabilities:
         - command: /usr/local/lib/sbx-playwright/install.sh '${{ kit.args.mcpVersion }}'
           user: "0"
           description: The Playwright MCP server, the Chromium that it wants, and certutil
+      startup:
+        - command: /usr/local/lib/sbx-playwright/trust.sh
+          user: agent
+          env: [PROXY_CA_CERT_B64]
+          description: Chromium trusts the certificate authority of the sbx proxy
 
   - type: com.docker.sandbox/network-policy@2
     config:
