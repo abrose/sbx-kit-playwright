@@ -6,7 +6,7 @@ kits:
   - ../../sbx-kit-node
   - ..
 sandboxOptions:
-  template: sbx-stack-base:0.2.0
+  template: sbx-stack-base:0
   pullPolicy: never
   skills: "off"
 workspace: ./ws
