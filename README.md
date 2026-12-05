@@ -94,7 +94,7 @@ Install phase only. The running agent gets none of them.
 | `storage.googleapis.com` | `GET`, `HEAD` on `/chrome-for-testing-public/**` | the Playwright CDN redirects the browser build there |
 | `deb.debian.org`, `dhi.io` | `GET`, `HEAD` | the apt archive of the base image, for the system libraries of Chromium |
 
-This kit owns the apt archive rule of sbx-stack: sbx refuses the same rule in two kits. `sbx-kit-node` has
+Another kit can carry the same apt archive rule: sbx v0.55.0 takes the same rule in two kits. `sbx-kit-node` has
 `registry.npmjs.org` as a runtime rule; sbx takes both kits in one sandbox.
 
 Two blocked hosts in `sbx policy log` are known and harmless. Do not approve them:
