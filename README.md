@@ -41,14 +41,15 @@ In the project file:
 
 ```yaml
 kits:
-  - source: git+https://github.com/<kit owner>/sbx-kit-playwright.git#ref=<40-hex sha>
+  - source: git+https://github.com/<kit owner>/sbx-kit-playwright.git
 ports:
   - sandbox: 4321          # the dev server of the project; open http://localhost:4321 on your machine
     host: 4321
 ```
 
-Pin the kit to a commit with `#ref=`. Without the pin each create takes the newest commit of the repo, and the
-install hook of the kit runs as root in the VM.
+Without `#ref=`, each create takes the newest commit of the default branch. To keep one commit, add
+`#ref=<40-hex sha>`: the install hook of the kit runs as root in the VM, so pin the kit when other people can push to
+its repo.
 
 `kit.allowedSources` in the sbx settings must allow the source. The dev server must listen on the network interface
 of the VM, not only on its loopback (for example `astro dev --host`), or the published port answers with a
@@ -73,7 +74,7 @@ update: the install hosts are closed for the running agent.
 
 ```yaml
 kits:
-  - source: git+https://github.com/<kit owner>/sbx-kit-playwright.git#ref=<40-hex sha>
+  - source: git+https://github.com/<kit owner>/sbx-kit-playwright.git
     args:
       mcpVersion: latest
 ```
